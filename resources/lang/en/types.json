@@ -1,0 +1,8 @@
+{
+    "default": "Default",
+    "billing": "Billing",
+    "shipping": "Shipping",
+    "home": "Home",
+    "work": "Work",
+    "office": "Office"
+}

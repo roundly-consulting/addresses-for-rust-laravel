@@ -1,62 +1,40 @@
 //! The README's usage example, run as written.
 
-use std::sync::Arc;
+mod common;
 
+use addresses_for_rust_laravel::{AddressData, AddressType, HasAddresses, addresses};
+use common::Company;
+use laravel::model::create;
 use laravel::testing::prelude::*;
-use package_template_for_rust_laravel::{
-    PackageTemplateApi, PackageTemplateFake, PackageTemplateServiceProvider, package_template,
-};
-use package_toolkit_for_rust_laravel::locale;
 
-fn create() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider).create()
-}
-
-fn create_repeating() -> Application {
-    testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "2")])
-        .create()
-}
-
-#[laravel::test(app = create)]
+#[rustfmt::skip]
+#[laravel::test(app = common::create)]
 async fn the_readme_example_works(app: Application) -> laravel::Result<()> {
     let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada!");
+    let company = create!(Company { name: "Acme" }).await?;
 
-    locale::set("sk");
-    assert_eq!(package_template().await?.greet("Ada").await?, "Ahoj, Ada!");
+    let hq = company
+        .add_address(
+            AddressData::new("Bratislava", "Hlavná 1", "811 01", "sk")
+                .name("HQ")
+                .kind(AddressType::Billing)
+                .primary(true),
+        )
+        .await?;
+
+    company.new_address()
+        .kind(AddressType::Shipping)
+        .city("Košice").street("Mlynská 2").postal_code("040 01").country("SK")
+        .save().await?;
+
+    let billing = company.primary_address_of(AddressType::Billing).await?;
+    assert_eq!(billing.map(|address| address.id), Some(hq.id));
+    assert_eq!(hq.formatted(", "), "HQ, Hlavná 1, 811 01 Bratislava, SK");
+
+    company.address_book().delete(&hq).await?;          // trashed: AddressDeleted
+    assert!(company.primary_address_of(AddressType::Billing).await?.is_none());
+
+    addresses().await?.restore(&hq).await?;             // back, as the primary again
+    assert!(company.primary_address_of(AddressType::Billing).await?.is_some());
     Ok(())
-}
-
-#[laravel::test(app = create_repeating)]
-async fn the_greeting_repeats_as_configured(app: Application) -> laravel::Result<()> {
-    let _ = &app;
-    assert_eq!(package_template().await?.greet("Ada").await?, "Hello, Ada! Hello, Ada!");
-    Ok(())
-}
-
-#[laravel::test(app = create)]
-async fn the_fake_records_calls(app: Application) -> laravel::Result<()> {
-    let fake = Arc::new(PackageTemplateFake::default());
-    app.swap_as(fake.clone() as Arc<dyn PackageTemplateApi>);
-    fake.assert_nothing_greeted();
-
-    assert_eq!(package_template().await?.greet("Ada").await?, "greeted Ada");
-    fake.assert_greeted("Ada");
-    assert_eq!(fake.greeted(), vec!["Ada".to_owned()]);
-    Ok(())
-}
-
-#[test]
-#[should_panic(expected = "wasn't greeted")]
-fn the_fake_fails_on_a_missing_call() {
-    PackageTemplateFake::default().assert_greeted("Ada");
-}
-
-#[test]
-#[should_panic(expected = "PACKAGE_TEMPLATE_REPEAT")]
-fn an_out_of_range_setting_stops_the_app() {
-    let _ = testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), PackageTemplateServiceProvider)
-        .with_envs([("PACKAGE_TEMPLATE_REPEAT", "9")])
-        .create();
 }
