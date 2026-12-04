@@ -20,3 +20,15 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
 - `AddressCreated`, `AddressUpdated`, `AddressDeleted` and `PrimaryAddressChanged` events, sent
   after the commit.
 - `AddressesFake` and the `testing` assertions.
+- `Address::with_trashed()`, and `types::is_valid_key` is public.
+
+### Fixed
+
+- Deadlocks inside a write are retried (three attempts, as in PHP): the package error no longer
+  hides the database error from the transaction.
+- Text fields longer than their 255-character columns fail `AddressesError::TooLong` (422) on
+  every engine instead of a database error on PostgreSQL and MySQL.
+- An owner key written another way (`"05"`) owns the same addresses as `5`.
+- Reading the settings outside an application falls back to the defaults instead of panicking.
+- The fake keeps an update when the address is promoted afterwards, and its `restore` returns
+  `false` for a live address and gives a deleted primary its slot back.

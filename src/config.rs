@@ -4,6 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use laravel::config::Section;
+use laravel::context::Context;
 
 use crate::error::AddressesError;
 use crate::types::{self, AddressType};
@@ -44,10 +45,13 @@ pub struct AddressesConfig {
 }
 
 impl AddressesConfig {
-    /// The current settings.
+    /// The running application's settings; the defaults outside one (a plain `#[test]`, a task
+    /// spawned without the context) or before the provider registered them.
     #[must_use]
     pub fn current() -> Self {
-        laravel::config().section::<Self>().clone()
+        Context::current()
+            .and_then(|_| laravel::config().get::<Self>().cloned())
+            .unwrap_or_default()
     }
 
     /// Checks what the environment parser can't: the key type, every configured type key and

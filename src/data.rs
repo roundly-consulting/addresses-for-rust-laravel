@@ -6,6 +6,9 @@ use crate::config::AddressesConfig;
 use crate::error::AddressesError;
 use crate::types::{self, php_trim};
 
+/// The most characters a text column (`varchar(255)`) holds.
+const MAX_LENGTH: usize = 255;
+
 /// One address to add or write over an existing one.
 ///
 /// ```ignore
@@ -93,8 +96,32 @@ impl AddressData {
     ///
     /// [`AddressesError::InvalidCountry`] when normalisation is on and the code isn't two or
     /// three letters; [`AddressesError::InvalidType`] when the type (or, with none, the default
-    /// type) isn't configured.
+    /// type) isn't configured; [`AddressesError::TooLong`] when a text field is longer than 255
+    /// characters.
     pub fn validated(&self) -> Result<Self, AddressesError> {
+        let validated = self.normalised()?;
+        validated.check_lengths()?;
+        Ok(validated)
+    }
+
+    /// Every text field fits its `varchar(255)` column (counted in characters, as PostgreSQL and
+    /// MySQL count them), so an over-long value is a 422 on every engine instead of a database
+    /// error on PostgreSQL and MySQL and a silent write on SQLite.
+    fn check_lengths(&self) -> Result<(), AddressesError> {
+        let fields = [
+            ("name", self.name.as_deref().unwrap_or_default()),
+            ("city", self.city.as_str()),
+            ("street", self.street.as_str()),
+            ("postal_code", self.postal_code.as_str()),
+            ("country_iso", self.country_iso.as_str()),
+        ];
+        match fields.into_iter().find(|(_, value)| value.chars().count() > MAX_LENGTH) {
+            Some((field, _)) => Err(AddressesError::TooLong { field, max: MAX_LENGTH }),
+            None => Ok(()),
+        }
+    }
+
+    fn normalised(&self) -> Result<Self, AddressesError> {
         let config = AddressesConfig::current();
         let country_iso = if config.normalise_country {
             crate::country::normalise(&self.country_iso)?

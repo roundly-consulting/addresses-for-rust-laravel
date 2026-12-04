@@ -3,7 +3,7 @@
 use laravel::db::Builder;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use package_toolkit_for_rust_laravel::reference::ModelRef;
+use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 use serde_json::Value;
 
 use crate::types::{self, AddressType, php_trim};
@@ -11,8 +11,11 @@ use crate::types::{self, AddressType, php_trim};
 /// One address of a host model (its addressable owner), by type.
 ///
 /// Deleting an address trashes it: `deleted_at` is set and the row stays, holding no primary
-/// slot. Every read of the package skips trashed rows; [`Address::query()`] does not, so use
-/// [`Address::not_trashed()`] for your own queries.
+/// slot. Every read of the package skips trashed rows. Laravel Rust has no global scopes, so the
+/// model's generated `query()`, `find()` and `all()` can't: they read the whole table, like
+/// PHP's `Address::withTrashed()`. Start your own queries from [`Address::not_trashed()`] (PHP's
+/// `Address::query()`), [`Address::only_trashed()`] or, to say it out loud,
+/// [`Address::with_trashed()`].
 #[model(table = "addresses")]
 pub struct Address {
     /// The key.
@@ -50,14 +53,19 @@ pub struct Address {
 }
 
 impl Address {
-    /// Live (not trashed) addresses.
+    /// Live (not trashed) addresses: PHP's default `Address::query()`.
     pub fn not_trashed() -> Builder<Self> {
         Self::query().filter(Self::deleted_at.is_null())
     }
 
-    /// Trashed addresses only.
+    /// Trashed addresses only (PHP's `onlyTrashed()`).
     pub fn only_trashed() -> Builder<Self> {
         Self::query().filter(Self::deleted_at.is_not_null())
+    }
+
+    /// Every address, trashed or not (PHP's `withTrashed()`); the same as `query()`.
+    pub fn with_trashed() -> Builder<Self> {
+        Self::query()
     }
 
     /// The owner, as a morph name and key.
@@ -65,9 +73,10 @@ impl Address {
         ModelRef::new(self.addressable_type.clone(), self.addressable_id)
     }
 
-    /// Whether it belongs to `owner` (morph name and key).
+    /// Whether it belongs to `owner` (morph name and key). The key is compared as the integer
+    /// the column stores, so `"05"` and `5` name the same owner.
     pub fn is_owned_by(&self, owner: &ModelRef) -> bool {
-        self.addressable_type == owner.kind && self.addressable_id.to_string() == owner.id.to_string()
+        self.addressable_type == owner.kind && owner_key(owner) == Some(self.addressable_id)
     }
 
     /// Whether it was trashed.
@@ -123,6 +132,14 @@ impl Address {
     }
 }
 
+/// The owner's key as the `addressable_id` column stores it, or `None` when it isn't an integer.
+pub(crate) fn owner_key(owner: &ModelRef) -> Option<i64> {
+    match &owner.id {
+        RefKey::Int(id) => Some(*id),
+        RefKey::String(id) => id.parse().ok(),
+    }
+}
+
 /// Builds address rows: plain, of the default type, owned by `addressable` #1 unless a state
 /// says otherwise.
 #[factory(Address)]
@@ -156,7 +173,7 @@ impl AddressFactory {
     #[must_use]
     pub fn for_owner(self, owner: &ModelRef) -> Self {
         let kind = owner.kind.clone();
-        let id = owner.id.to_string().parse::<i64>().unwrap_or_default();
+        let id = owner_key(owner).unwrap_or_default();
         self.state(move |address, _| address.addressable_type(&kind).addressable_id(id))
     }
 

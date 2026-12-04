@@ -89,8 +89,8 @@ pub fn key(kind: &str) -> String {
     php_trim(kind).to_ascii_lowercase()
 }
 
-/// Whether `key` has the shape of a type key.
-pub(crate) fn is_valid_key(key: &str) -> bool {
+/// Whether `key` has the shape of a type key: 1–255 lowercase letters, digits, `-` and `_`.
+pub fn is_valid_key(key: &str) -> bool {
     (1..=255).contains(&key.len())
         && key
             .bytes()

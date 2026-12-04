@@ -23,6 +23,16 @@ pub enum AddressesError {
     #[status(422)]
     InvalidCountry(String),
 
+    /// A text field is longer than its column (`varchar(255)`) holds.
+    #[error("The address field [{field}] may not be longer than {max} characters.")]
+    #[status(422)]
+    TooLong {
+        /// The field (`name`, `city`, `street`, `postal_code`, `country_iso`).
+        field: &'static str,
+        /// The most characters it holds.
+        max: usize,
+    },
+
     /// A deleted address can't become primary (`TrashedAddressException`).
     #[error("A deleted address cannot be made primary; restore it first.")]
     #[status(409)]
@@ -57,6 +67,15 @@ impl AddressesError {
     #[must_use]
     pub fn lift(error: laravel::Error) -> Self {
         error.downcast_ref::<Self>().cloned().unwrap_or(Self::Framework(error))
+    }
+
+    /// The error as a framework error, unwrapping a framework error the package wrapped, so a
+    /// transaction still sees a deadlock (and retries) or a unique violation underneath.
+    pub(crate) fn into_framework(self) -> laravel::Error {
+        match self {
+            Self::Framework(inner) => inner,
+            other => laravel::Error::from(other),
+        }
     }
 
     /// Whether a unique index refused the write (a racing primary).

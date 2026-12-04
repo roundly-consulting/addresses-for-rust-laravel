@@ -52,16 +52,72 @@ pub(crate) async fn transaction<T, F>(work: F) -> Result<T, AddressesError>
 where
     F: AsyncFnOnce() -> Result<T, AddressesError> + Clone,
 {
-    laravel::db::transaction_with_attempts(3, async move |_tx| work().await.map_err(laravel::Error::from))
+    laravel::db::transaction_with_attempts(3, async move |_tx| work().await.map_err(AddressesError::into_framework))
         .await
         .map_err(AddressesError::lift)
 }
 
 /// The owner's integer key.
 pub(crate) fn owner_id(owner: &package_toolkit_for_rust_laravel::reference::ModelRef) -> Result<i64, AddressesError> {
-    owner
-        .id
-        .to_string()
-        .parse()
-        .map_err(|_| AddressesError::UnsupportedKey(format!("{} #{}", owner.kind, owner.id)))
+    crate::models::owner_key(owner)
+        .ok_or_else(|| AddressesError::UnsupportedKey(format!("{} #{}", owner.kind, owner.id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db;
+    use laravel::testing::prelude::*;
+
+    use super::transaction;
+    use crate::error::AddressesError;
+
+    /// A database file both connections share; no busy wait, so a lock fails at once.
+    static DATABASE: LazyLock<String> = LazyLock::new(|| {
+        let path = std::env::temp_dir().join(format!("addresses-retry-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        format!("sqlite://{}?mode=rwc&busy_timeout=0", path.display())
+    });
+
+    fn app() -> Application {
+        testing_for_rust_laravel::app::configure(env!("CARGO_MANIFEST_DIR"), crate::AddressesServiceProvider)
+            .with_envs([
+                ("DB_CONNECTION", "sqlite".to_owned()),
+                ("DATABASE_URL", DATABASE.clone()),
+            ])
+            .create()
+    }
+
+    /// A deadlock (here SQLite's `BUSY`, the same retryable class) inside the work is retried
+    /// three times, as PHP's `transaction(…, 3)` does.
+    #[laravel::test(app = app)]
+    async fn a_retryable_failure_runs_the_work_three_times(app: Application) -> laravel::Result<()> {
+        let _ = &app;
+        let holder = db::manager().connect(ConnectionConfig::new(DATABASE.clone()))?;
+        db::query!(holder, "create table if not exists probes (owner text)")
+            .statement()
+            .await?;
+        let mut held = holder.begin().await?;
+        held.query("insert into probes (owner) values ('holder')")
+            .insert()
+            .await?;
+
+        let runs = AtomicU32::new(0);
+        let outcome = transaction(async || {
+            runs.fetch_add(1, Ordering::SeqCst);
+            db::query!("insert into probes (owner) values ('worker')")
+                .insert()
+                .await?;
+            Ok::<_, AddressesError>(())
+        })
+        .await;
+        held.rollback().await?;
+
+        assert!(matches!(outcome, Err(AddressesError::Framework(_))), "{outcome:?}");
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+        Ok(())
+    }
 }

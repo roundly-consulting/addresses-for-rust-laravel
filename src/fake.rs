@@ -43,6 +43,8 @@ struct State {
     /// The primary of each owner + type group the fake changed; `None` once it demoted or
     /// deleted it. Groups the fake never touched answer from the stored flags.
     primaries: HashMap<String, Option<i64>>,
+    /// The group each deleted primary held, so a restore can take the slot back.
+    deleted_primaries: HashMap<i64, String>,
     next_id: i64,
 }
 
@@ -65,13 +67,16 @@ impl State {
         self.deleted.iter().any(|deleted| deleted.id == id)
     }
 
-    /// Drops the address from any group it is the fake's primary of.
-    fn release(&mut self, id: i64) {
-        for primary in self.primaries.values_mut() {
+    /// Drops the address from any group it is the fake's primary of, and returns that group.
+    fn release(&mut self, id: i64) -> Option<String> {
+        let mut released = None;
+        for (group, primary) in &mut self.primaries {
             if *primary == Some(id) {
                 *primary = None;
+                released = Some(group.clone());
             }
         }
+        released
     }
 
     /// Applies `address` to the copy the fake answers with.
@@ -146,7 +151,7 @@ impl AddressesFake {
                 state
                     .added
                     .iter()
-                    .filter(|added| added.owner == *owner)
+                    .filter(|added| added.address.is_owned_by(owner))
                     .map(|added| added.address.clone()),
             )
             .filter(|address| !state.was_deleted(address.id))
@@ -368,7 +373,7 @@ impl AddressesApi for AddressesFake {
         let updated = written(address, &data);
         let mut state = self.state();
         state.updated.push((address.clone(), data.clone()));
-        state.release(address.id);
+        let _ = state.release(address.id);
         state.store(&updated);
         if data.is_primary {
             state.primaries.insert(group_of(&updated), Some(updated.id));
@@ -390,7 +395,9 @@ impl AddressesApi for AddressesFake {
     async fn delete(&self, address: &Address) -> Result<(), AddressesError> {
         let mut state = self.state();
         state.deleted.push(address.clone());
-        state.release(address.id);
+        if let Some(group) = state.release(address.id) {
+            state.deleted_primaries.insert(address.id, group);
+        }
         Ok(())
     }
 
@@ -404,21 +411,40 @@ impl AddressesApi for AddressesFake {
         let stored = self.stored(address).await?;
         Self::refuse_foreign(owner, address, &stored)?;
         self.refuse_trashed(address, &stored)?;
+        let mut state = self.state();
+        // The fake's own update of a stored row is what the real promotion would find.
+        let current = state
+            .replaced
+            .get(&stored.id)
+            .cloned()
+            .unwrap_or_else(|| stored.clone());
         let promoted = Address {
             is_primary: true,
-            ..stored.clone()
+            ..current
         };
-        let mut state = self.state();
         state.primaries.insert(group_of(&stored), Some(address.id));
         state.store(&promoted);
         state.promoted.push((owner.clone(), promoted.clone()));
         Ok(promoted)
     }
 
+    /// Undoes a delete made through the fake (or of a row stored trashed): `false` for a live
+    /// address, as the real action answers. A deleted primary takes its slot back while no other
+    /// address took it, and comes back plain otherwise.
     async fn restore(&self, address: &Address) -> Result<bool, AddressesError> {
+        let stored = self.stored(address).await?;
         let mut state = self.state();
+        if !state.was_deleted(address.id) && !stored.is_trashed() {
+            return Ok(false);
+        }
         state.restored.push(address.clone());
         state.deleted.retain(|deleted| deleted.id != address.id);
+        if let Some(group) = state.deleted_primaries.remove(&address.id) {
+            let slot = state.primaries.entry(group).or_insert(None);
+            if slot.is_none() {
+                *slot = Some(address.id);
+            }
+        }
         Ok(true)
     }
 
