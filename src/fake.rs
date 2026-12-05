@@ -310,7 +310,7 @@ impl AddressesFake {
 }
 
 /// An unsaved address in the fake's memory.
-fn unsaved(id: i64, owner: &ModelRef, owner_id: i64, data: &AddressData) -> Address {
+fn unsaved(id: i64, owner: &ModelRef, owner_id: crate::keys::OwnerId, data: &AddressData) -> Address {
     Address {
         id,
         addressable_type: owner.kind.clone(),

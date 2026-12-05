@@ -43,7 +43,8 @@ impl UpdateAddress {
         let data = data.validated()?;
         let promote = self.promote;
         let id = address.id;
-        let promoted = group::transaction(async || {
+        // Boxed: with a UUID/ULID owner key the future passes clippy's 16 KiB `large_futures` mark.
+        let promoted = Box::pin(group::transaction(async || {
             let mut stored = group::read(id, true).await?.ok_or(AddressesError::NotFound(id))?;
             if let Some(owner) = owner
                 && (!address.is_owned_by(owner) || !stored.is_owned_by(owner))
@@ -67,7 +68,7 @@ impl UpdateAddress {
             })
             .await?;
             Ok(data.is_primary && promote.execute(id, owner).await?)
-        })
+        }))
         .await?;
         let address = group::read(id, false).await?.ok_or(AddressesError::NotFound(id))?;
         event::dispatch(AddressUpdated {

@@ -33,7 +33,8 @@ impl CreateAddress {
         let data = data.validated()?;
         let owner_id = group::owner_id(owner)?;
         let promote = self.promote;
-        let (address, promoted) = group::transaction(async || {
+        // Boxed: with a UUID/ULID owner key the future passes clippy's 16 KiB `large_futures` mark.
+        let (address, promoted) = Box::pin(group::transaction(async || {
             // Inserted plain, then promoted: the promotion demotes the siblings and tells us
             // whether the address became primary.
             let address = create!(Address {
@@ -56,7 +57,7 @@ impl CreateAddress {
                 .await?
                 .ok_or(AddressesError::NotFound(address.id))?;
             Ok((address, true))
-        })
+        }))
         .await?;
         event::dispatch(AddressCreated {
             address: address.clone(),

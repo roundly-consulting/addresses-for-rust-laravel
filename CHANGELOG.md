@@ -21,8 +21,16 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
   after the commit.
 - `AddressesFake` and the `testing` assertions.
 - `Address::with_trashed()`, and `types::is_valid_key` is public.
+- UUID and ULID owner keys (`ADDRESSES_KEY_TYPE=uuid|ulid`) with the `uuid-keys` / `ulid-keys`
+  feature; `OwnerId` and `key_type()` name the build's key type.
+- `RefKey` and `async_trait` are re-exported, so hosts need no toolkit line.
 
 ### Fixed
+
+- `addresses()` and the country resolver return an error outside a running application instead of
+  panicking.
+- Integer owner keys must be canonical: `"05"`, `"+5"` and `" 5"` are refused, so one row never
+  answers to several spellings.
 
 - Deadlocks inside a write are retried (three attempts, as in PHP): the package error no longer
   hides the database error from the transaction.

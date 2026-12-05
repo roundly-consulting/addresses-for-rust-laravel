@@ -58,7 +58,9 @@ where
 }
 
 /// The owner's integer key.
-pub(crate) fn owner_id(owner: &package_toolkit_for_rust_laravel::reference::ModelRef) -> Result<i64, AddressesError> {
+pub(crate) fn owner_id(
+    owner: &package_toolkit_for_rust_laravel::reference::ModelRef,
+) -> Result<crate::keys::OwnerId, AddressesError> {
     crate::models::owner_key(owner)
         .ok_or_else(|| AddressesError::UnsupportedKey(format!("{} #{}", owner.kind, owner.id)))
 }

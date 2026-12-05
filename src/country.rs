@@ -51,7 +51,9 @@ pub trait CountryResolver: Send + Sync {
 
 /// The bound resolver, when the application bound one.
 pub(crate) async fn resolver() -> Option<laravel::container::Inject<dyn CountryResolver>> {
-    laravel::resolve::<dyn CountryResolver>().await.ok()
+    package_toolkit_for_rust_laravel::app::resolve::<dyn CountryResolver>()
+        .await
+        .ok()
 }
 
 #[cfg(test)]
@@ -66,5 +68,10 @@ mod tests {
         assert!(normalise("SLOV").is_err());
         assert!(normalise("S1").is_err());
         assert!(normalise("ŠK").is_err());
+    }
+
+    #[tokio::test]
+    async fn no_resolver_outside_an_application() {
+        assert!(resolver().await.is_none());
     }
 }

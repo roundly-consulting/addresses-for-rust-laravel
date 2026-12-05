@@ -3,9 +3,10 @@
 use laravel::db::Builder;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
+use package_toolkit_for_rust_laravel::reference::ModelRef;
 use serde_json::Value;
 
+use crate::keys::{self, OwnerId};
 use crate::types::{self, AddressType, php_trim};
 
 /// One address of a host model (its addressable owner), by type.
@@ -22,8 +23,8 @@ pub struct Address {
     pub id: i64,
     /// The owner's morph name.
     pub addressable_type: String,
-    /// The owner's key.
-    pub addressable_id: i64,
+    /// The owner's key: an integer, or a UUID / ULID with the `uuid-keys` / `ulid-keys` feature.
+    pub addressable_id: OwnerId,
     /// Whether it is the owner's primary address of its type.
     #[default]
     pub is_primary: bool,
@@ -70,11 +71,14 @@ impl Address {
 
     /// The owner, as a morph name and key.
     pub fn addressable(&self) -> ModelRef {
-        ModelRef::new(self.addressable_type.clone(), self.addressable_id)
+        ModelRef {
+            kind: self.addressable_type.clone(),
+            id: keys::to_ref(&self.addressable_id),
+        }
     }
 
-    /// Whether it belongs to `owner` (morph name and key). The key is compared as the integer
-    /// the column stores, so `"05"` and `5` name the same owner.
+    /// Whether it belongs to `owner` (morph name and key). An integer key must be written the
+    /// canonical way: `"5"` names owner 5, `"05"` and `"+5"` name no owner.
     pub fn is_owned_by(&self, owner: &ModelRef) -> bool {
         self.addressable_type == owner.kind && owner_key(owner) == Some(self.addressable_id)
     }
@@ -132,12 +136,10 @@ impl Address {
     }
 }
 
-/// The owner's key as the `addressable_id` column stores it, or `None` when it isn't an integer.
-pub(crate) fn owner_key(owner: &ModelRef) -> Option<i64> {
-    match &owner.id {
-        RefKey::Int(id) => Some(*id),
-        RefKey::String(id) => id.parse().ok(),
-    }
+/// The owner's key as the `addressable_id` column stores it, or `None` when it isn't one (a
+/// non-canonical integer such as `"05"`, or the wrong key type for this build).
+pub(crate) fn owner_key(owner: &ModelRef) -> Option<OwnerId> {
+    keys::parse(&owner.id)
 }
 
 /// Builds address rows: plain, of the default type, owned by `addressable` #1 unless a state
@@ -157,7 +159,7 @@ impl AddressFactory {
         let suffix = fake.pick(&["Home", "Office", "Work"]);
         create!(Address {
             addressable_type: "addressable",
-            addressable_id: 1_i64,
+            addressable_id: keys::placeholder(),
             // Plain by default: an owner holds one primary per type, so random flags would collide.
             is_primary: false,
             kind: kind,
@@ -173,7 +175,7 @@ impl AddressFactory {
     #[must_use]
     pub fn for_owner(self, owner: &ModelRef) -> Self {
         let kind = owner.kind.clone();
-        let id = owner_key(owner).unwrap_or_default();
+        let id = owner_key(owner).unwrap_or_else(keys::placeholder);
         self.state(move |address, _| address.addressable_type(&kind).addressable_id(id))
     }
 

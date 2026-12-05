@@ -37,6 +37,7 @@ pub mod data;
 pub mod error;
 pub mod events;
 mod fake;
+mod keys;
 mod manager;
 pub mod models;
 mod provider;
@@ -54,9 +55,11 @@ pub use data::{AddressData, AddressQuery};
 pub use error::AddressesError;
 pub use events::{AddressCreated, AddressDeleted, AddressUpdated, PrimaryAddressChanged};
 pub use fake::AddressesFake;
+pub use keys::{OwnerId, key_type};
 pub use manager::AddressManager;
 pub use models::{Address, AddressFactory};
-pub use package_toolkit_for_rust_laravel::reference::ModelRef;
+pub use package_toolkit_for_rust_laravel::async_trait;
+pub use package_toolkit_for_rust_laravel::reference::{ModelRef, RefKey};
 pub use provider::AddressesServiceProvider;
 pub use resources::AddressResource;
 pub use traits::HasAddresses;
@@ -70,7 +73,9 @@ pub const NAMESPACE: &str = "addresses";
 ///
 /// # Errors
 ///
-/// When the provider isn't registered.
+/// [`NoApplication`](package_toolkit_for_rust_laravel::app::NoApplication) (inside
+/// [`AddressesError::Framework`]) outside a running application, or when the provider isn't
+/// registered.
 pub async fn addresses() -> Result<Inject<dyn AddressesApi>, AddressesError> {
-    Ok(laravel::resolve::<dyn AddressesApi>().await?)
+    Ok(package_toolkit_for_rust_laravel::app::resolve::<dyn AddressesApi>().await?)
 }

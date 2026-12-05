@@ -23,7 +23,8 @@ pub struct AddressesConfig {
     #[env("ADDRESSES_RUN_MIGRATIONS", default = true)]
     pub run_migrations: bool,
 
-    /// The owners' key type (`ADDRESSES_KEY_TYPE`): only `bigint` is supported.
+    /// The owners' key type (`ADDRESSES_KEY_TYPE`): `bigint`, `uuid` or `ulid`. It must be the
+    /// type this build stores: `uuid` and `ulid` need the `uuid-keys` / `ulid-keys` feature.
     #[env("ADDRESSES_KEY_TYPE", default = "bigint")]
     pub key_type: String,
 
@@ -61,9 +62,10 @@ impl AddressesConfig {
     ///
     /// [`AddressesError::InvalidConfiguration`] naming the setting.
     pub fn validate(&self) -> Result<(), AddressesError> {
-        if self.key_type != "bigint" {
+        if self.key_type != crate::keys::key_type() {
             return Err(AddressesError::InvalidConfiguration(format!(
-                "[ADDRESSES_KEY_TYPE] must be \"bigint\": uuid and ulid keys are not supported by the Rust twin yet, [{}] given.",
+                "[ADDRESSES_KEY_TYPE] must be \"{}\", the type this build stores (enable the `uuid-keys` or `ulid-keys` feature for another), [{}] given.",
+                crate::keys::key_type(),
                 self.key_type
             )));
         }

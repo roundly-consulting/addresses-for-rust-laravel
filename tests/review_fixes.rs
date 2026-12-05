@@ -1,4 +1,4 @@
-//! The dual-review findings, pinned: owner keys compared as numbers, the fake's update + promote
+//! The dual-review findings, pinned: owner keys must be canonical, the fake's update + promote
 //! and restore, config reads outside an application, and bounded text fields.
 
 mod common;
@@ -13,31 +13,45 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test(app = common::create)]
-async fn an_owner_key_written_another_way_still_owns_its_addresses(app: Application) -> laravel::Result<()> {
+async fn an_owner_key_written_another_way_is_refused(app: Application) -> laravel::Result<()> {
     let _ = &app;
     let company = create!(Company { name: "Acme" }).await?;
-    let padded = AddressBook::new(ModelRef::new("company", format!("0{}", company.id)));
-    let address = padded.add(sk("A")).await?;
-    assert_eq!(address.addressable_id, company.id);
+    let address = company.add_address(sk("A")).await?;
     assert!(address.is_owned_by(&company.address_owner()));
-    assert!(address.is_owned_by(&ModelRef::new("company", format!("+{}", company.id))));
-
-    let updated = padded.update(&address, sk("Kosice")).await?;
-    assert_eq!(updated.city.as_deref(), Some("Kosice"));
-    padded.set_primary(&updated).await?;
-    padded.delete(&updated).await?;
-    assert!(stored(address.id).await.is_trashed());
+    assert!(address.is_owned_by(&ModelRef::new("company", company.id.to_string())));
+    for spelling in [
+        format!("0{}", company.id),
+        format!("+{}", company.id),
+        format!(" {}", company.id),
+    ] {
+        let other = ModelRef::new("company", spelling.clone());
+        assert!(!address.is_owned_by(&other), "{spelling:?}");
+        let book = AddressBook::new(other);
+        assert!(
+            matches!(book.add(sk("B")).await, Err(AddressesError::UnsupportedKey(_))),
+            "{spelling:?}"
+        );
+        assert!(
+            matches!(book.all().await, Err(AddressesError::UnsupportedKey(_))),
+            "{spelling:?}"
+        );
+        assert!(book.update(&address, sk("Kosice")).await.is_err(), "{spelling:?}");
+        assert!(book.delete(&address).await.is_err(), "{spelling:?}");
+    }
+    assert!(!stored(address.id).await.is_trashed());
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
-async fn the_fake_reads_an_owner_key_written_another_way(app: Application) -> laravel::Result<()> {
+async fn the_fake_refuses_an_owner_key_written_another_way(app: Application) -> laravel::Result<()> {
     let company = create!(Company { name: "Acme" }).await?;
     let _fake = common::faked(&app);
     let padded = AddressBook::new(ModelRef::new("company", format!("0{}", company.id)));
-    let added = padded.add(sk("A")).await?;
-    let all: Vec<i64> = company.all_addresses().await?.iter().map(|a| a.id).collect();
-    assert_eq!(all, vec![added.id]);
+    assert!(matches!(
+        padded.add(sk("A")).await,
+        Err(AddressesError::UnsupportedKey(_))
+    ));
+    assert!(company.all_addresses().await?.is_empty());
     Ok(())
 }
 

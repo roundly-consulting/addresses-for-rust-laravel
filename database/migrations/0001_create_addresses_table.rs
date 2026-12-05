@@ -6,7 +6,13 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("addresses", |table| {
             table.id();
+            // `ADDRESSES_KEY_TYPE`: the crate's `uuid-keys` / `ulid-keys` feature picks the column.
+            #[cfg(not(any(feature = "ulid-keys", feature = "uuid-keys")))]
             table.morphs("addressable");
+            #[cfg(feature = "uuid-keys")]
+            table.uuid_morphs("addressable");
+            #[cfg(feature = "ulid-keys")]
+            table.ulid_morphs("addressable");
             // Quoted, as the PHP twin writes it: the schema golden compares the DDL default.
             table.boolean("is_primary").default("0");
             table.string("type").default("default");
