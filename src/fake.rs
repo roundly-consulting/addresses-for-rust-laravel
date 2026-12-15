@@ -1,6 +1,6 @@
 //! A test double for the package's API.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use package_toolkit_for_rust_laravel::async_trait;
@@ -11,6 +11,7 @@ use crate::actions::group;
 use crate::contract::AddressesApi;
 use crate::data::AddressData;
 use crate::error::AddressesError;
+use crate::keys;
 use crate::manager::AddressManager;
 use crate::models::Address;
 
@@ -45,6 +46,10 @@ struct State {
     primaries: HashMap<String, Option<i64>>,
     /// The group each deleted primary held, so a restore can take the slot back.
     deleted_primaries: HashMap<i64, String>,
+    /// Addresses deleted for good: gone, as the real action leaves them.
+    force_deleted: HashSet<i64>,
+    /// Rows stored trashed that the fake restored: live in its reads, from `replaced`.
+    revived: HashSet<i64>,
     next_id: i64,
 }
 
@@ -106,6 +111,9 @@ impl AddressesFake {
     /// The address as the real promotion reads it: the stored row, trashed or not, under the
     /// type the fake's own update gave it. An address added through the fake is its own record.
     async fn stored(&self, address: &Address) -> Result<Address, AddressesError> {
+        if self.state().force_deleted.contains(&address.id) {
+            return Err(AddressesError::NotFound(address.id));
+        }
         if let Some(added) = self.state().added.iter().find(|added| added.address.id == address.id) {
             return Ok(added.address.clone());
         }
@@ -132,7 +140,8 @@ impl AddressesFake {
     }
 
     fn refuse_trashed(&self, address: &Address, stored: &Address) -> Result<(), AddressesError> {
-        if stored.is_trashed() || self.state().was_deleted(address.id) {
+        let state = self.state();
+        if (stored.is_trashed() && !state.revived.contains(&address.id)) || state.was_deleted(address.id) {
             Err(AddressesError::Trashed)
         } else {
             Ok(())
@@ -144,9 +153,18 @@ impl AddressesFake {
     async fn view(&self, owner: &ModelRef) -> Result<Vec<Address>, AddressesError> {
         let stored = AddressManager.all(owner).await?;
         let state = self.state();
+        let revived: Vec<Address> = state
+            .revived
+            .iter()
+            .filter(|id| !stored.iter().any(|address| address.id == **id))
+            .filter_map(|id| state.replaced.get(id))
+            .filter(|address| address.is_owned_by(owner))
+            .cloned()
+            .collect();
         let mut view: Vec<Address> = stored
             .into_iter()
             .map(|address| state.replaced.get(&address.id).cloned().unwrap_or(address))
+            .chain(revived)
             .chain(
                 state
                     .added
@@ -394,6 +412,9 @@ impl AddressesApi for AddressesFake {
 
     async fn delete(&self, address: &Address) -> Result<(), AddressesError> {
         let mut state = self.state();
+        if state.force_deleted.contains(&address.id) {
+            return Err(AddressesError::NotFound(address.id));
+        }
         state.deleted.push(address.clone());
         if let Some(group) = state.release(address.id) {
             state.deleted_primaries.insert(address.id, group);
@@ -430,11 +451,26 @@ impl AddressesApi for AddressesFake {
 
     /// Undoes a delete made through the fake (or of a row stored trashed): `false` for a live
     /// address, as the real action answers. A deleted primary takes its slot back while no other
-    /// address took it, and comes back plain otherwise.
+    /// address took it, and comes back plain otherwise. A row stored trashed shows up in the
+    /// fake's reads from then on. An address deleted for good is [`AddressesError::NotFound`].
     async fn restore(&self, address: &Address) -> Result<bool, AddressesError> {
         let stored = self.stored(address).await?;
+        let trashed_in_store = {
+            let state = self.state();
+            stored.is_trashed() && !state.was_deleted(address.id) && !state.revived.contains(&address.id)
+        };
+        // The real restore yields the slot to a live primary of the group.
+        let taken = if trashed_in_store && stored.is_primary {
+            let owner = ModelRef::new(stored.addressable_type.clone(), keys::to_ref(&stored.addressable_id));
+            self.view(&owner)
+                .await?
+                .iter()
+                .any(|other| other.id != stored.id && other.kind == stored.kind && other.is_primary)
+        } else {
+            false
+        };
         let mut state = self.state();
-        if !state.was_deleted(address.id) && !stored.is_trashed() {
+        if !state.was_deleted(address.id) && !trashed_in_store {
             return Ok(false);
         }
         state.restored.push(address.clone());
@@ -445,11 +481,28 @@ impl AddressesApi for AddressesFake {
                 *slot = Some(address.id);
             }
         }
+        if trashed_in_store {
+            let revived = Address {
+                deleted_at: None,
+                is_primary: stored.is_primary && !taken,
+                ..stored.clone()
+            };
+            if revived.is_primary {
+                state.primaries.insert(group_of(&revived), Some(revived.id));
+            }
+            state.revived.insert(address.id);
+            state.store(&revived);
+        }
         Ok(true)
     }
 
+    /// Deletes the address for good: recorded as a delete, and gone from then on (a restore or a
+    /// second force delete is [`AddressesError::NotFound`]).
     async fn force_delete(&self, address: &Address) -> Result<(), AddressesError> {
-        self.delete(address).await
+        let _ = self.stored(address).await?;
+        self.delete(address).await?;
+        self.state().force_deleted.insert(address.id);
+        Ok(())
     }
 
     async fn primary(&self, owner: &ModelRef, kind: Option<&str>) -> Result<Option<Address>, AddressesError> {

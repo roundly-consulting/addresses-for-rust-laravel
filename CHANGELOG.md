@@ -40,3 +40,5 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
 - Reading the settings outside an application falls back to the defaults instead of panicking.
 - The fake keeps an update when the address is promoted afterwards, and its `restore` returns
   `false` for a live address and gives a deleted primary its slot back.
+- The fake forgets a force-deleted address (no restore, no second delete) and shows a trashed
+  address it restored, as the real actions do.
