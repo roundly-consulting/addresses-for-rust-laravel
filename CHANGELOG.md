@@ -44,3 +44,4 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
   address it restored, as the real actions do.
 - `restore` re-reads the address under a lock, so a concurrent restore or delete can't revive it twice
   or write a stale primary flag.
+- `scopes::in_country` qualifies its column, so it works in a join with another `country_iso`.

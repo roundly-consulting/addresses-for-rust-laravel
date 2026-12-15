@@ -231,7 +231,10 @@ pub mod scopes {
         if AddressesConfig::current().normalise_country {
             Address::country_iso.eq(iso)
         } else {
-            laravel::db::raw!("upper(country_iso) = {iso}").into()
+            // Qualified, as the PHP twin's `qualifyColumn`: a join with another `country_iso`
+            // column would make the bare name ambiguous. Unquoted, so it reads the same on every
+            // driver (MySQL takes `"..."` as a string).
+            laravel::db::raw!("upper(addresses.country_iso) = {iso}").into()
         }
     }
 }
