@@ -42,3 +42,5 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
   `false` for a live address and gives a deleted primary its slot back.
 - The fake forgets a force-deleted address (no restore, no second delete) and shows a trashed
   address it restored, as the real actions do.
+- `restore` re-reads the address under a lock, so a concurrent restore or delete can't revive it twice
+  or write a stale primary flag.

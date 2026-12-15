@@ -49,23 +49,39 @@ impl RestoreAddress {
             if !stored.is_trashed() {
                 return Ok(None);
             }
-            let (mut stored, primary) = if stored.is_primary {
-                let (stored, locked) = group::lock_with(stored).await?;
-                let current = locked.iter().find(|row| row.id == stored.id).unwrap_or(&stored);
-                let taken = locked
-                    .iter()
-                    .any(|row| row.id != stored.id && row.is_primary && !row.is_trashed());
-                let primary = current.is_primary && !taken;
-                (stored, primary)
+            // Read again under a lock, so a concurrent restore (or a restore + promotion) that
+            // committed after the unlocked read is seen: the row is live by then, or gone.
+            let plain = if stored.is_primary {
+                None
             } else {
-                (stored, false)
+                Some(group::read(id, true).await?.ok_or(AddressesError::NotFound(id))?)
             };
-            update!(stored {
+            let (current, primary) = match plain {
+                Some(current) if !current.is_primary => (current, false),
+                _ => {
+                    let (stored, locked) = group::lock_with(stored).await?;
+                    let current = locked
+                        .iter()
+                        .find(|row| row.id == stored.id)
+                        .cloned()
+                        .ok_or(AddressesError::NotFound(id))?;
+                    let taken = locked
+                        .iter()
+                        .any(|row| row.id != current.id && row.is_primary && !row.is_trashed());
+                    let primary = current.is_primary && !taken;
+                    (current, primary)
+                }
+            };
+            if !current.is_trashed() {
+                return Ok(None);
+            }
+            let mut current = current;
+            update!(current {
                 deleted_at: None,
                 is_primary: primary,
             })
             .await?;
-            Ok(Some(stored))
+            Ok(Some(current))
         })
         .await
     }
