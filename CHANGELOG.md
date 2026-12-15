@@ -45,3 +45,5 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
 - `restore` re-reads the address under a lock, so a concurrent restore or delete can't revive it twice
   or write a stale primary flag.
 - `scopes::in_country` qualifies its column, so it works in a join with another `country_iso`.
+- The factory's `for_owner` panics on an owner key this build can't store instead of writing a
+  placeholder owner.

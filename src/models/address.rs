@@ -172,10 +172,22 @@ impl AddressFactory {
     }
 
     /// Owned by `owner`.
+    ///
+    /// # Panics
+    ///
+    /// When `owner`'s key isn't one this build stores (`"05"` or a UUID in the integer build):
+    /// the address would silently belong to another owner.
     #[must_use]
     pub fn for_owner(self, owner: &ModelRef) -> Self {
         let kind = owner.kind.clone();
-        let id = owner_key(owner).unwrap_or_else(keys::placeholder);
+        let Some(id) = owner_key(owner) else {
+            panic!(
+                "can't key an address to [{}:{}]: this build stores {} owner keys, in canonical form",
+                owner.kind,
+                owner.id,
+                keys::key_type()
+            );
+        };
         self.state(move |address, _| address.addressable_type(&kind).addressable_id(id))
     }
 
