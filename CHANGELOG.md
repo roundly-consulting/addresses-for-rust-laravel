@@ -6,6 +6,10 @@ All notable changes to `addresses-for-rust-laravel` are documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`); migrations take 0.3's `Transaction`.
+
 ### Added
 
 - Address books for host models (`HasAddresses`, `AddressBook`, `addresses()`), on the PHP twin's

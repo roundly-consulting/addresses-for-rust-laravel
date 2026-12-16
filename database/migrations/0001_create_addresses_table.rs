@@ -1,8 +1,8 @@
 //! The `addresses` table, column for column the PHP twin's `create_addresses_table.php`.
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::{Transaction, Driver};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("addresses", |table| {
             table.id();

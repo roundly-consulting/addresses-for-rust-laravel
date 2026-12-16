@@ -74,9 +74,7 @@ mod integer_keys {
         let company = create!(Company { name: "Acme" }).await?;
         company.add_address(sk("Bratislava")).await?;
         db::default_connection()?
-            .query(db::sqlx::AssertSqlSafe(
-                "insert into regions (country_iso) values ('SK')",
-            ))
+            .query(db::AssertSqlSafe("insert into regions (country_iso) values ('SK')"))
             .statement()
             .await?;
 
