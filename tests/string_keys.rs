@@ -80,3 +80,29 @@ async fn the_boot_refuses_a_key_type_this_build_does_not_store() {
     assert!(booted.is_err());
     keyed().boot().await.unwrap_or_else(|error| panic!("{error}"));
 }
+
+/// Q28: a ULID owner key is stored lower case, as PHP's `HasUlids` writes it, so a row PHP wrote is
+/// found however the caller spells the key.
+#[cfg(feature = "ulid-keys")]
+#[laravel::test(app = keyed)]
+async fn ulid_owner_keys_are_stored_and_matched_lower_case(_app: Application) -> laravel::Result<()> {
+    let upper = ModelRef {
+        kind: "customer".into(),
+        id: RefKey::String(key().to_uppercase()),
+    };
+    let address = AddressBook::new(upper.clone()).add(sk("Bratislava")).await?;
+    let stored: Vec<String> = laravel::db::table("addresses")
+        .select(["addressable_id"])
+        .pluck("addressable_id")
+        .await?;
+    assert_eq!(stored, vec![key().to_lowercase()]);
+    assert_eq!(address.addressable().id.to_string(), key().to_lowercase());
+
+    let lower = ModelRef {
+        kind: "customer".into(),
+        id: RefKey::String(key().to_lowercase()),
+    };
+    assert_eq!(AddressBook::new(lower).all().await?.len(), 1);
+    assert_eq!(AddressBook::new(upper).all().await?.len(), 1);
+    Ok(())
+}
