@@ -15,7 +15,7 @@ pub type OwnerId = i64;
 /// An owner's key (the `ulid-keys` feature), bound and stored lower case as PHP's `HasUlids`
 /// writes it.
 #[cfg(feature = "ulid-keys")]
-pub type OwnerId = package_toolkit_for_rust_laravel::ulid::LowerUlid;
+pub type OwnerId = laravel::str::Ulid;
 /// An owner's key (the `uuid-keys` feature).
 #[cfg(feature = "uuid-keys")]
 pub type OwnerId = laravel::str::Uuid;
@@ -43,7 +43,15 @@ pub(crate) fn parse(key: &RefKey) -> Option<OwnerId> {
             RefKey::String(id) => parse_int_key(id),
         }
     }
-    #[cfg(any(feature = "ulid-keys", feature = "uuid-keys"))]
+    // A ULID reads all upper or all lower case, never mixed (`01Hzy…`): one spelling per letter case.
+    #[cfg(feature = "ulid-keys")]
+    {
+        match key {
+            RefKey::Int(_) => None,
+            RefKey::String(id) => package_toolkit_for_rust_laravel::ulid::parse_one_case(id),
+        }
+    }
+    #[cfg(feature = "uuid-keys")]
     {
         match key {
             RefKey::Int(_) => None,
@@ -75,7 +83,7 @@ pub(crate) fn placeholder() -> OwnerId {
     }
     #[cfg(feature = "ulid-keys")]
     {
-        OwnerId::generate()
+        laravel::str::ulid()
     }
     #[cfg(feature = "uuid-keys")]
     {
@@ -109,5 +117,15 @@ mod tests {
         assert_eq!(to_ref(&key), RefKey::String(text));
         assert_eq!(parse(&RefKey::Int(5)), None);
         assert_eq!(parse(&RefKey::String("5".into())), None);
+    }
+
+    #[cfg(feature = "ulid-keys")]
+    #[test]
+    fn ulid_keys_read_one_letter_case_only() {
+        let lower = "01hzy3m5q8v2n4k6r9t0w1x2y3";
+        let key = parse(&RefKey::String(lower.into()));
+        assert_eq!(key.map(|id| id.to_string()).as_deref(), Some(lower));
+        assert_eq!(parse(&RefKey::String(lower.to_uppercase())), key);
+        assert_eq!(parse(&RefKey::String("01Hzy3m5q8v2n4k6r9t0w1x2y3".into())), None);
     }
 }

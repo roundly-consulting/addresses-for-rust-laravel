@@ -94,31 +94,31 @@ mod tests {
     }
 
     /// A deadlock (here SQLite's `BUSY`, the same retryable class) inside the work is retried
-    /// three times, as PHP's `transaction(…, 3)` does.
+    /// three times, as PHP's `transaction(…, 3)` does. SQLite transactions begin `IMMEDIATE`
+    /// (Laravel Rust 0.4), so the work holds the write lock and a second connection's write inside
+    /// it is the one that meets `BUSY`.
     #[laravel::test(app = app)]
     async fn a_retryable_failure_runs_the_work_three_times(app: Application) -> laravel::Result<()> {
         let _ = &app;
-        let holder = db::manager().connect(ConnectionConfig::new(DATABASE.clone()))?;
-        db::query!(holder, "create table if not exists probes (owner text)")
+        let other = db::manager().connect(ConnectionConfig::new(DATABASE.clone()))?;
+        db::query!(other, "create table if not exists probes (owner text)")
             .statement()
-            .await?;
-        let mut held = holder.begin().await?;
-        held.query("insert into probes (owner) values ('holder')")
-            .insert()
             .await?;
 
         let runs = AtomicU32::new(0);
         let outcome = transaction(async || {
             runs.fetch_add(1, Ordering::SeqCst);
-            db::query!("insert into probes (owner) values ('worker')")
+            db::query!(other, "insert into probes (owner) values ('other')")
                 .insert()
                 .await?;
             Ok::<_, AddressesError>(())
         })
         .await;
-        held.rollback().await?;
 
-        assert!(matches!(outcome, Err(AddressesError::Framework(_))), "{outcome:?}");
+        assert!(
+            matches!(&outcome, Err(AddressesError::Framework(error)) if error.to_string().contains("database is locked")),
+            "{outcome:?}"
+        );
         assert_eq!(runs.load(Ordering::SeqCst), 3);
         Ok(())
     }
